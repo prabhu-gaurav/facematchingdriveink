@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drive Photo Finder</title>
+<style>
+:root{--bg:#faf9f6;--card:#fff;--ink:#1f1f1f;--mute:#6b6b6b;--line:#e3e0d8;--accent:#c4552d;--ok:#2d7a4f}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#201f1e;--ink:#eee;--mute:#9a9a96;--line:#333230;--accent:#e8805a;--ok:#5cc38a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:24px;margin:0 0 4px}
+.sub{color:var(--mute);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.card h2{font-size:14px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute)}
+label{display:block;font-size:13px;color:var(--mute);margin:8px 0 4px}
+input[type=text],input[type=password]{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+details{font-size:13px;color:var(--mute);margin-top:8px}
+details ol{margin:6px 0 0;padding-left:20px}
+.selfies{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.selfies img{width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:10px 0 6px}
+.bar>div{height:100%;width:0;background:var(--accent);transition:width .15s}
+.status{font-size:13px;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-top:12px}
+.tile{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);text-decoration:none;color:inherit}
+.tile img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+.tile div{padding:6px 8px;font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile b{color:var(--ok)}
+.err{color:#c0392b;font-size:13px;margin-top:8px}
+input[type=range]{width:220px;accent-color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Drive Photo Finder</h1>
+<p class="sub">Find your face in a public Google Drive folder. Matching runs in this page; nothing is uploaded anywhere except the thumbnail requests to Google.</p>
+
+<div class="card">
+  <h2>1 · Drive folder</h2>
+  <label for="folder">Folder link</label>
+  <input type="text" id="folder" placeholder="https://drive.google.com/drive/folders/...">
+  <label for="key">Google API key (free, saved in this browser only)</label>
+  <input type="password" id="key" placeholder="AIza...">
+  <details>
+    <summary>How to get an API key (about 2 minutes)</summary>
+    <ol>
+      <li>Open console.cloud.google.com and create a project.</li>
+      <li>APIs &amp; Services → Library → enable <b>Google Drive API</b>.</li>
+      <li>APIs &amp; Services → Credentials → Create credentials → <b>API key</b>.</li>
+    </ol>
+  </details>
+</div>
+
+<div class="card">
+  <h2>2 · Your selfies</h2>
+  <div class="row">
+    <input type="file" id="selfie" accept="image/*" multiple>
+  </div>
+  <div class="status">Add 1 to 3 clear, front-facing photos of only you. Different lighting helps.</div>
+  <div class="selfies" id="selfiePrev"></div>
+  <div class="err" id="selfieErr"></div>
+</div>
+
+<div class="card">
+  <h2>3 · Scan</h2>
+  <div class="row">
+    <button id="go">Start scan</button>
+    <button id="stop" class="ghost" disabled>Stop</button>
+    <select id="speed" style="padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit">
+      <option value="fast">Fast (recommended)</option>
+      <option value="bal">Balanced</option>
+      <option value="acc">Accurate (slowest)</option>
+    </select>
+    <span class="status" id="models">Loading face models…</span>
+  </div>
+  <div class="bar"><div id="prog"></div></div>
+  <div class="status" id="status">Waiting.</div>
+  <div class="err" id="err"></div>
+</div>
+
+<div class="card">
+  <h2>Matches</h2>
+  <div class="row">
+    <label style="margin:0" for="thr">Strictness</label>
+    <input type="range" id="thr" min="0.35" max="0.7" step="0.01" value="0.5">
+    <span class="status" id="thrVal">0.50</span>
+    <span class="status">(lower = stricter, fewer false matches)</span>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button class="ghost" id="copy" disabled>Copy match links</button>
+    <span class="status" id="count">0 matches</span>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
+let selfieDescs = [], scored = [], stopFlag = false, modelsReady = false;
+
+try { $('key').value = localStorage.getItem('dpf_key') || ''; $('folder').value = localStorage.getItem('dpf_folder') || ''; } catch (e) {}
+
+(async () => {
+  try {
+    try { await faceapi.tf.setBackend('webgl'); await faceapi.tf.ready(); } catch (e) {}
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+    ]);
+    modelsReady = true;
+    $('models').textContent = 'Models ready.';
+  } catch (e) {
+    $('models').textContent = 'Could not load face models. Check your internet connection and reload.';
+  }
+})();
+
+function loadImg(src, cors) {
+  return new Promise((res, rej) => {
+    const i = new Image();
+    if (cors) i.crossOrigin = 'anonymous';
+    i.onload = () => res(i);
+    i.onerror = () => rej(new Error('image load failed'));
+    i.src = src;
+  });
+}
+
+const opts = () => new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 });
+
+$('selfie').addEventListener('change', async e => {
+  selfieDescs = [];
+  $('selfiePrev').innerHTML = '';
+  $('selfieErr').textContent = '';
+  if (!modelsReady) { $('selfieErr').textContent = 'Models are still loading. Pick the files again in a moment.'; return; }
+  let bad = 0;
+  for (const f of [...e.target.files].slice(0, 3)) {
+    const url = URL.createObjectURL(f);
+    const img = await loadImg(url);
+    const dets = await faceapi.detectAllFaces(img, opts()).withFaceLandmarks().withFaceDescriptors();
+    if (!dets.length) { bad++; continue; }
+    dets.sort((a, b) => b.detection.box.area - a.detection.box.area);
+    selfieDescs.push(dets[0].descriptor);
+    img.style.cssText = '';
+    $('selfiePrev').appendChild(img);
+  }
+  if (bad) $('selfieErr').textContent = bad + ' photo(s) had no detectable face and were skipped.';
+  if (!selfieDescs.length) $('selfieErr').textContent = 'No usable face found. Try a clearer, front-facing photo.';
+});
+
+function folderId(s) {
+  const m = s.match(/folders\/([\w-]+)/) || s.match(/[?&]id=([\w-]+)/);
+  return m ? m[1] : (/^[\w-]{15,}$/.test(s.trim()) ? s.trim() : null);
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function apiGet(url) {
+  let lastErr = 'unknown error';
+  for (let a = 0; a < 5; a++) {
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 25000);
+    try {
+      const r = await fetch(url, { signal: ac.signal });
+      clearTimeout(t);
+      if (r.ok) return await r.json();
+      let m = String(r.status);
+      try { m = (await r.json()).error.message; } catch (e) {}
+      lastErr = m;
+      const retryable = r.status === 429 || r.status >= 500 || (r.status === 403 && /rate|quota/i.test(m));
+      if (!retryable) throw new Error('Drive API: ' + m);
+    } catch (e) {
+      clearTimeout(t);
+      if (e.message && e.message.startsWith('Drive API')) throw e;
+      lastErr = e.name === 'AbortError' ? 'request timed out' : e.message;
+    }
+    $('status').textContent = `Drive is slow or busy (${lastErr}). Retrying…`;
+    await sleep(1000 * 2 ** a);
+  }
+  throw new Error('Drive API: ' + lastErr + '. Wait a minute and try again.');
+}
+
+async function listAll(rootId, key, out) {
+  const queue = [rootId];
+  let active = 0, failure = null;
+  const show = () => { $('status').textContent = `Listing folder… ${out.length} photos found · ${queue.length + active} folder(s) left`; };
+  async function listOne(id) {
+    let token = '';
+    do {
+      const q = encodeURIComponent(`'${id}' in parents and trashed=false`);
+      const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,thumbnailLink,webViewLink)');
+      const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true&key=${key}` + (token ? `&pageToken=${token}` : '');
+      const d = await apiGet(url);
+      for (const f of d.files) {
+        if (f.mimeType === 'application/vnd.google-apps.folder') queue.push(f.id);
+        else if (f.mimeType.startsWith('image/')) out.push(f);
+      }
+      token = d.nextPageToken || '';
+      show();
+    } while (token && !stopFlag);
+  }
+  await new Promise((resolve, reject) => {
+    const pump = () => {
+      if (failure) return reject(failure);
+      if (stopFlag) return resolve();
+      while (active < 4 && queue.length) {
+        const id = queue.shift(); active++;
+        listOne(id).catch(e => { failure = e; }).finally(() => { active--; pump(); });
+      }
+      if (!active && !queue.length) resolve();
+    };
+    pump();
+  });
+}
+
+async function getImage(f, key, size = 640) {
+  if (f.thumbnailLink) {
+    try { return await loadImg(f.thumbnailLink.replace(/=s\d+$/, '=s' + size), true); } catch (e) {}
+  }
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media&supportsAllDrives=true&key=${key}`);
+  if (!r.ok) throw new Error('download failed');
+  return await loadImg(URL.createObjectURL(await r.blob()));
+}
+
+function render() {
+  const t = parseFloat($('thr').value);
+  $('thrVal').textContent = t.toFixed(2);
+  const hits = scored.filter(s => s.d <= t).sort((a, b) => a.d - b.d);
+  $('count').textContent = hits.length + ' match' + (hits.length === 1 ? '' : 'es');
+  $('copy').disabled = !hits.length;
+  $('grid').innerHTML = '';
+  for (const h of hits) {
+    const a = document.createElement('a');
+    a.className = 'tile'; a.target = '_blank'; a.rel = 'noopener';
+    a.href = h.f.webViewLink || `https://drive.google.com/file/d/${h.f.id}/view`;
+    const src = h.f.thumbnailLink ? h.f.thumbnailLink.replace(/=s\d+$/, '=s400') : '';
+    a.innerHTML = `<img loading="lazy" src="${src}" alt=""><div><b>${((1 - h.d) * 100).toFixed(0)}%</b> · ${h.f.name.replace(/[<>&]/g, '')}</div>`;
+    $('grid').appendChild(a);
+  }
+}
+$('thr').addEventListener('input', render);
+
+$('copy').addEventListener('click', async () => {
+  const t = parseFloat($('thr').value);
+  const links = scored.filter(s => s.d <= t).sort((a, b) => a.d - b.d).map(s => s.f.webViewLink || `https://drive.google.com/file/d/${s.f.id}/view`).join('\n');
+  try { await navigator.clipboard.writeText(links); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy match links', 1500); } catch (e) { prompt('Copy these links:', links); }
+});
+
+$('stop').addEventListener('click', () => { stopFlag = true; });
+
+$('go').addEventListener('click', async () => {
+  $('err').textContent = '';
+  const id = folderId($('folder').value), key = $('key').value.trim();
+  if (!modelsReady) return $('err').textContent = 'Face models are still loading.';
+  if (!id) return $('err').textContent = 'That does not look like a Drive folder link.';
+  if (!key) return $('err').textContent = 'Please paste your Google API key.';
+  if (!selfieDescs.length) return $('err').textContent = 'Add at least one selfie with a detectable face.';
+  try { localStorage.setItem('dpf_key', key); localStorage.setItem('dpf_folder', $('folder').value); } catch (e) {}
+
+  stopFlag = false; scored = []; render();
+  $('go').disabled = true; $('stop').disabled = false; $('prog').style.width = '0';
+  try {
+    const files = [];
+    await listAll(id, key, files);
+    if (stopFlag) throw new Error('Stopped while listing the folder.');
+    if (!files.length) throw new Error('No photos found. Is the folder public ("Anyone with the link")?');
+    let done = 0, skipped = 0;
+    const t0 = Date.now();
+    const cfg = { fast: { size: 640, tiny: true }, bal: { size: 800, tiny: false }, acc: { size: 1200, tiny: false } }[$('speed').value];
+    const dopts = cfg.tiny ? new faceapi.TinyFaceDetectorOptions({ inputSize: 512, scoreThreshold: 0.4 }) : opts();
+    const W = 8, pending = new Map();
+    const kick = i => { if (i < files.length && !pending.has(i)) pending.set(i, getImage(files[i], key, cfg.size).catch(() => null)); };
+    for (let i = 0; i < Math.min(W, files.length); i++) kick(i);
+    for (let i = 0; i < files.length && !stopFlag; i++) {
+      const img = await pending.get(i);
+      pending.delete(i); kick(i + W);
+      done++;
+      if (!img) skipped++;
+      else {
+        try {
+          const dets = await faceapi.detectAllFaces(img, dopts).withFaceLandmarks().withFaceDescriptors();
+          let best = Infinity;
+          for (const d of dets) for (const s of selfieDescs) best = Math.min(best, faceapi.euclideanDistance(d.descriptor, s));
+          if (best < 0.7) scored.push({ f: files[i], d: best });
+        } catch (e) { skipped++; }
+      }
+      if (done % 10 === 0 || done === files.length) {
+        $('prog').style.width = (done / files.length * 100) + '%';
+        const eta = Math.round((Date.now() - t0) / done * (files.length - done) / 60000);
+        $('status').textContent = `Scanned ${done} of ${files.length}` + (skipped ? ` (${skipped} skipped)` : '') + (done < files.length ? ` · about ${eta} min left` : '');
+        render();
+      }
+    }
+    render();
+    $('prog').style.width = (done / files.length * 100) + '%';
+    $('status').textContent = (stopFlag ? 'Stopped. ' : 'Done. ') + `Scanned ${done} of ${files.length} photos.`;
+  } catch (e) {
+    $('err').textContent = e.message;
+  }
+  $('go').disabled = false; $('stop').disabled = true;
+});
+</script>
+</body>
+</html>
